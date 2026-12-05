@@ -63,10 +63,15 @@ run *extra_args:
 check:
 	@cargo check
 
-# Run all workspace and host-target tests.
-test:
-	@cargo test
-	@cargo test -p allocator --target x86_64-unknown-linux-gnu
-	@cargo test -p filesystem --target x86_64-unknown-linux-gnu
-	@cargo test -p virtual_memory --target x86_64-unknown-linux-gnu
-	@cargo test -p bitmap --target x86_64-unknown-linux-gnu
+# Run both test suites.
+test: test-kernel test-host
+
+# Run the kernel tests in QEMU.
+test-kernel:
+	@cargo test --locked -p lemon-shark --no-run
+	@timeout --verbose --kill-after=5s 2m cargo test --locked -p lemon-shark
+	@bash tests/klog_fatal.sh
+
+# Test every workspace crate that runs on the host.
+test-host:
+	@cargo test --locked --workspace --exclude lemon-shark --target x86_64-unknown-linux-gnu

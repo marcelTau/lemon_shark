@@ -54,3 +54,16 @@ just run
 The shell's `tree`, `ls`, and `cat` commands can be used to inspect imported
 content. For example, the repository's sample file is available as
 `/hello.txt`.
+
+## Continuous integration
+
+On pushes and pull requests, GitHub Actions checks formatting, type-checks the
+kernel and host crates, and runs Clippy on both targets. Clippy findings are
+advisory. To check formatting locally, run `cargo fmt --all -- --check`.
+
+CI runs `just test-host` and `just test-kernel` in independent jobs. The host
+suite tests every workspace crate except the kernel on x86-64 Linux. The kernel
+suite builds first, then gives the ordinary QEMU tests two minutes to finish.
+GNU `timeout` terminates a stalled run and returns a failure. The fatal logging
+test runs separately and requires the expected panic diagnostic. The kernel CI
+job has a 15-minute limit. Run both suites locally with `just test`.
