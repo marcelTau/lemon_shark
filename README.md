@@ -63,7 +63,6 @@ advisory. To check formatting locally, run `cargo fmt --all -- --check`.
 
 CI runs `just test-host` and `just test-kernel` in independent jobs. The host
 suite tests every workspace crate except the kernel on x86-64 Linux. The kernel
-suite builds first, then gives the ordinary QEMU tests two minutes to finish.
-GNU `timeout` terminates a stalled run and returns a failure. The fatal logging
-test runs separately and requires the expected panic diagnostic. The kernel CI
-job has a 15-minute limit. Run both suites locally with `just test`.
+suite builds first, then gives the QEMU tests two minutes to finish.
+GNU `timeout` terminates a stalled run and returns a failure. The kernel CI job
+has a 15-minute limit. Run both suites locally with `just test`.

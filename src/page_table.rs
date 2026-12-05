@@ -7,16 +7,6 @@ use crate::{device_tree, kernel_layout::KernelLayout, page_frame_allocator};
 
 static mut KERNEL_PAGE_TABLE: PageTable = PageTable::new();
 
-/// Identity-maps a physical page into the kernel page table (virtual == physical).
-// pub(crate) fn new_identity_map(phys: PhysAddr) -> Result<(), Error> {
-//     let flags = pte_flags::READ | pte_flags::WRITE;
-//     let alloc = || page_frame_allocator::alloc_frame();
-//     unsafe {
-//         (*&raw mut KERNEL_PAGE_TABLE).map(VirtAddr(phys), phys, flags, alloc)?;
-//     }
-//     riscv::asm::flush_tlb();
-// }
-
 /// This function unmaps a page from virtual memory in order to create guard pages to avoid stack
 /// overflows. Since we're only working in the kernel address space right now and all kernel pages
 /// are identity mapped, we can take a [`PhysAddr`] here.

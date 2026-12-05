@@ -21,8 +21,11 @@ static BLOCK_DEVICE_CLAIMED: AtomicBool = AtomicBool::new(false);
 
 /// Initialise the VirtIO console device exposed by the device tree.
 /// Must be called after the allocator is initialised.
-pub fn init_console() {
-    CONSOLE_INIT.call_once(init_console_once);
+pub fn init_console(on_ready: impl FnOnce()) {
+    CONSOLE_INIT.call_once(move || {
+        init_console_once();
+        on_ready();
+    });
 }
 
 fn init_console_once() {
@@ -59,7 +62,6 @@ fn init_console_once() {
             && let Ok(console) = VirtIOConsole::<DeviceAllocator, MmioTransport>::new(transport)
         {
             *CONSOLE.lock() = Some(console);
-            crate::klog::flush_early_buffer();
             return;
         }
     }

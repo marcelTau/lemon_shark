@@ -52,10 +52,6 @@ fn proc2() {
             log::info!("proc2: {x}");
             val += 2;
         }
-
-        if val > 100 {
-            return;
-        }
     }
 }
 
@@ -69,18 +65,21 @@ unsafe extern "C" fn exhaust_stack() {
     core::arch::naked_asm!("2:", "addi sp, sp, -1024", "sd zero, 0(sp)", "j 2b");
 }
 
+/// The offset for the upper half mapping of the kernel
+const KERNEL_MAPPING_OFFSET: usize = 2 ^ 38;
+
 #[unsafe(no_mangle)]
 extern "C" fn _start(_: usize, device_table_addr: usize) -> ! {
     let kernel_layout = unsafe { KernelLayout::from_labels() };
 
     unsafe { ALLOCATOR.init(kernel_layout) };
 
-    lemon_shark::klog::init();
+    let on_console_ready = lemon_shark::klog::init_with_writer(crate::virtio2::console_write);
     log::warn!("========== Kernel started ==========");
     log::info!("{kernel_layout:#x?}");
 
     device_tree::init(device_table_addr).expect("failed to initialize device tree");
-    virtio2::init_console();
+    virtio2::init_console(on_console_ready);
 
     riscv::asm::sie::probe();
 

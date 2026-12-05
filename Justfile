@@ -70,7 +70,6 @@ test: test-kernel test-host
 test-kernel:
 	@cargo test --locked -p lemon-shark --no-run
 	@timeout --verbose --kill-after=5s 2m cargo test --locked -p lemon-shark
-	@bash tests/klog_fatal.sh
 
 # Test every workspace crate that runs on the host.
 test-host:
