@@ -1,6 +1,6 @@
-extern crate alloc;
+use core::str;
 
-static EARLY_BUF: spin::Mutex<EarlyBuffer> = spin::Mutex::new(EarlyBuffer::new());
+use crate::riscv;
 
 // Buffers messages during logging while the `virtio console device` is not
 // initialized.
@@ -33,11 +33,6 @@ impl EarlyBuffer {
     }
 }
 
-/// Flushes buffered log messages once `virtio console device` is initialized.
-pub fn flush_early_buffer() {
-    crate::virtio2::console_write(EARLY_BUF.lock().as_bytes());
-}
-
 fn module_prefix(target: &str) -> &str {
     // Map Rust module paths to short, fixed-width labels.
     // The fallback strips the "lemon_shark::" crate prefix and uses whatever remains.
@@ -64,42 +59,6 @@ fn module_prefix(target: &str) -> &str {
     } else {
         target.trim_start_matches("lemon_shark::")
     }
-}
-
-struct KernelLogger;
-
-impl log::Log for KernelLogger {
-    fn enabled(&self, _: &log::Metadata) -> bool {
-        true
-    }
-
-    fn log(&self, record: &log::Record) {
-        use core::fmt::Write;
-        let mut buf = StackString::<512>::new();
-        let label = module_prefix(record.target());
-        // ANSI color codes: yellow for WARN, red for ERROR, reset after level.
-        let (pre, post) = match record.level() {
-            log::Level::Error => ("\x1b[31m", "\x1b[0m"),
-            log::Level::Warn => ("\x1b[33m", "\x1b[0m"),
-            _ => ("", ""),
-        };
-        // Level is at most 5 chars (DEBUG). Label padded to 8 chars for alignment.
-        let _ = writeln!(
-            buf,
-            "{}[{:<5} {:<8}] {}{}",
-            pre,
-            record.level(),
-            label,
-            record.args(),
-            post,
-        );
-        let written = crate::virtio2::console_write(buf.as_bytes());
-        if !written {
-            EARLY_BUF.lock().append(buf.as_bytes());
-        }
-    }
-
-    fn flush(&self) {}
 }
 
 /// Simple fixed-capacity stack-allocated string for formatting log lines
@@ -132,9 +91,101 @@ impl<const N: usize> core::fmt::Write for StackString<N> {
     }
 }
 
-static KERNEL_LOGGER: KernelLogger = KernelLogger;
+type WriterFunction = fn(&[u8]) -> bool;
 
-pub fn init() {
+enum OutputState {
+    Buffering(EarlyBuffer),
+    Live,
+}
+
+struct KernelLogger {
+    // Boot installs the writer once. The 2 KiB early buffer is initialized
+    // directly in static storage. Returning the whole logger by value from
+    // the `call_once` closure previously overflowed the 16 KiB boot stack
+    // in the debug build.
+    writer: spin::Once<WriterFunction>,
+    state: spin::Mutex<OutputState>,
+}
+
+impl KernelLogger {
+    fn write(&self, bytes: &[u8]) -> bool {
+        let writer = self
+            .writer
+            .get()
+            .expect("writer installed before logger registration");
+        writer(bytes)
+    }
+
+    /// Flushes buffered log messages once the output device is ready.
+    fn flush_early_buffer(&self) {
+        let mut state = self.state.lock();
+        match &*state {
+            OutputState::Buffering(buffer) => {
+                let written = self.write(buffer.as_bytes());
+
+                if !written {
+                    panic!("Switched from buffered logging failed.");
+                }
+            }
+            OutputState::Live => {
+                panic!("Switch to live logging while live logging was already enabled.");
+            }
+        }
+
+        *state = OutputState::Live;
+    }
+}
+
+impl log::Log for KernelLogger {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record) {
+        use core::fmt::Write;
+        let mut buf = StackString::<512>::new();
+        let label = module_prefix(record.target());
+
+        // ANSI color codes: yellow for WARN, red for ERROR, reset after level.
+        let (pre, post) = match record.level() {
+            log::Level::Error => ("\x1b[31m", "\x1b[0m"),
+            log::Level::Warn => ("\x1b[33m", "\x1b[0m"),
+            _ => ("", ""),
+        };
+
+        // Level is at most 5 chars (DEBUG). Label padded to 8 chars for alignment.
+        let _ = writeln!(
+            buf,
+            "{}[{:<5} {:<8}] {}{}",
+            pre,
+            record.level(),
+            label,
+            record.args(),
+            post,
+        );
+
+        let written = self.write(buf.as_bytes());
+
+        if !written {
+            match &mut *self.state.lock() {
+                OutputState::Buffering(buffer) => buffer.append(buf.as_bytes()),
+                OutputState::Live => riscv::asm::halt(),
+            }
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static KERNEL_LOGGER: KernelLogger = KernelLogger {
+    writer: spin::Once::new(),
+    state: spin::Mutex::new(OutputState::Buffering(EarlyBuffer::new())),
+};
+
+pub fn init_with_writer(writer: WriterFunction) -> impl FnOnce() {
+    KERNEL_LOGGER.writer.call_once(|| writer);
     log::set_logger(&KERNEL_LOGGER).expect("failed to set logger");
     log::set_max_level(log::LevelFilter::Debug);
+
+    || KERNEL_LOGGER.flush_early_buffer()
 }
