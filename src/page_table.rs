@@ -29,6 +29,22 @@ pub fn init(kernel_layout: KernelLayout) {
     let kernel_start = kernel_layout.kernel_start;
     let kernel_end = kernel_layout.kernel_end;
 
+    // A note on the "upper half" logic. We are using 64bit addesses but `sv39` only allows
+    // effective addressing of 38bits.
+    //
+    //
+    // 1. Map everything into the upper half.
+    // 2. Remove the identity mapping to the lower half. This free's up the lower space for the
+    //    userspace programs to use and not to clash with the kernel code.
+    // 3. Make sure that every direct pointer dereference in the kernel uses the offset. Otherwise
+    //    once the lower half is unmapped, the kernel access causes a PageFault.
+    //
+    // The problem is that we need to move to the high address space before anything in the kernel
+    // uses raw pointers into memory, i.e the allocator as the addresses would be invalidated by
+    // removing the mapping for the low addresses.
+    // This means we need to do that as a first step after booting the kernel
+    //
+    // and a lot more...
     let upper_half_offset = 0xFFFF_FFFF_0000_0000_usize;
 
     let alloc = || page_frame_allocator::alloc_frame();
