@@ -48,8 +48,9 @@ pub enum SatpMode {
     Sv57 = 10,
 }
 
-/// The `satp` (Supervisor Address Translation and Protection) register controls
-/// the address translation for the current process.
+/// The `satp` (Supervisor Address Translation and Protection) register controls the address
+/// translation for the current process. It holds the address of the currently active root page
+/// table
 ///
 /// It consists of the mode, ASID, and PPN fields.
 ///

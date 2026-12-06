@@ -25,6 +25,8 @@ impl HeapBounds {
 
 #[derive(Default)]
 pub struct LockedAllocator {
+    // TODO: right now this is a single mutex for the whole allocator. This is fine for now but
+    // should be improved later on.
     inner: spin::Mutex<FreeListAllocator>,
 }
 
