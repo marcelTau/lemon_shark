@@ -1,6 +1,9 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [master]
 
 permissions:
   contents: read
@@ -34,10 +37,8 @@ jobs:
       - run: rustup component add clippy
       - run: rustup target add riscv64gc-unknown-none-elf
       - name: Lint the kernel and integration tests
-        continue-on-error: true
         run: cargo clippy --locked -p lemon-shark --lib --bins --tests --target riscv64gc-unknown-none-elf
       - name: Lint the host crates and their tests
-        continue-on-error: true
         run: cargo clippy --locked --workspace --exclude lemon-shark --all-targets --target x86_64-unknown-linux-gnu
 
   test-host:

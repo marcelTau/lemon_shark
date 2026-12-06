@@ -57,9 +57,11 @@ content. For example, the repository's sample file is available as
 
 ## Continuous integration
 
-On pushes and pull requests, GitHub Actions checks formatting, type-checks the
-kernel and host crates, and runs Clippy on both targets. Clippy findings are
-advisory. To check formatting locally, run `cargo fmt --all -- --check`.
+GitHub Actions runs when a pull request opens or receives new commits, and
+again when a commit lands on `master`. Merging into `master` requires five
+passing checks: `format`, `check`, `Clippy`, `test-host`, and `test-kernel`.
+Clippy warnings are advisory. A Clippy error fails the check. To check
+formatting locally, run `cargo fmt --all -- --check`.
 
 CI runs `just test-host` and `just test-kernel` in independent jobs. The host
 suite tests every workspace crate except the kernel on x86-64 Linux. The kernel
