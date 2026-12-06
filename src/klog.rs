@@ -121,9 +121,7 @@ impl KernelLogger {
         let mut state = self.state.lock();
         match &*state {
             OutputState::Buffering(buffer) => {
-                let written = self.write(buffer.as_bytes());
-
-                if !written {
+                if !self.write(buffer.as_bytes()) {
                     panic!("Switched from buffered logging failed.");
                 }
             }

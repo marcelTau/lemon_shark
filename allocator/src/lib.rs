@@ -140,7 +140,7 @@ impl FreeListAllocator {
             self.total_size = (*aligned_ptr.as_ptr()).size;
 
             log::info!(
-                "[ALLOC] Initialized allocator at {:#x} with size of {:#x} ({}KB)",
+                "Initialized allocator at {:#x} with size of {:#x} ({}KB)",
                 start,
                 (*aligned_ptr.as_ptr()).size,
                 (*aligned_ptr.as_ptr()).size / 1024

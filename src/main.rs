@@ -71,10 +71,9 @@ const KERNEL_MAPPING_OFFSET: usize = 2 ^ 38;
 #[unsafe(no_mangle)]
 extern "C" fn _start(_: usize, device_table_addr: usize) -> ! {
     let kernel_layout = unsafe { KernelLayout::from_labels() };
+    let on_console_ready = lemon_shark::klog::init_with_writer(crate::virtio2::console_write);
 
     unsafe { ALLOCATOR.init(kernel_layout) };
-
-    let on_console_ready = lemon_shark::klog::init_with_writer(crate::virtio2::console_write);
     log::warn!("========== Kernel started ==========");
     log::info!("{kernel_layout:#x?}");
 
