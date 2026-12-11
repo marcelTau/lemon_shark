@@ -886,7 +886,7 @@ impl<Dev: BlockDevice> Filesystem<Dev> {
         Ok(bytes_written)
     }
 
-    pub fn read_file(&mut self, path: &str) -> Result<String, Error> {
+    pub fn read_file(&mut self, path: &str) -> Result<Vec<u8>, Error> {
         let resolved = self.resolve_path(path)?;
 
         let inode = self
@@ -900,7 +900,7 @@ impl<Dev: BlockDevice> Filesystem<Dev> {
         let mut buf = Buffer::new();
 
         let mut total_bytes = inode.size() as usize;
-        let mut string = String::with_capacity(total_bytes);
+        let mut bytes = Vec::with_capacity(total_bytes);
 
         for block in inode.used_blocks().map(|b| b.to_block().unwrap()) {
             self.block_device.read_block(block, buf.inner());
@@ -908,10 +908,10 @@ impl<Dev: BlockDevice> Filesystem<Dev> {
             let valid_bytes = total_bytes.min(BLOCK_SIZE);
             total_bytes -= valid_bytes;
 
-            string.push_str(str::from_utf8(&buf.inner()[..valid_bytes]).unwrap());
+            bytes.extend_from_slice(&buf.inner()[..valid_bytes]);
         }
 
-        Ok(string)
+        Ok(bytes)
     }
 
     /// Writes the superblock to block_index 0
@@ -1280,7 +1280,22 @@ mod tests {
         let written = fs.write_to_file("/hello.txt", b"hello filesystem").unwrap();
 
         assert_eq!(written, 16);
-        assert_eq!(fs.read_file("/hello.txt").unwrap(), "hello filesystem");
+        assert_eq!(fs.read_file("/hello.txt").unwrap(), b"hello filesystem");
+    }
+
+    #[test]
+    fn binary_file_round_trips_across_blocks_after_remount() {
+        let mut fs = make_fs();
+        let mut contents = vec![0x80; BLOCK_SIZE - 1];
+        contents.extend_from_slice(&[0xff, 0x00, 0xfe, 0x00]);
+
+        fs.create_file("/binary.dat").unwrap();
+        let written = fs.write_to_file("/binary.dat", &contents).unwrap();
+        assert_eq!(written, contents.len());
+        fs.flush();
+
+        let mut fs = remount(fs);
+        assert_eq!(fs.read_file("/binary.dat").unwrap(), contents);
     }
 
     #[test]
@@ -1294,7 +1309,7 @@ mod tests {
         let inode = inode_copy(&mut fs, idx);
         let used_blocks = inode.used_blocks().count();
 
-        assert_eq!(fs.read_file("/append.txt").unwrap(), "hello world");
+        assert_eq!(fs.read_file("/append.txt").unwrap(), b"hello world");
         assert_eq!(inode.size(), 11);
         assert_eq!(used_blocks, 1);
     }
@@ -1315,8 +1330,8 @@ mod tests {
         let content = fs.read_file("/boundary.txt").unwrap();
 
         assert_eq!(content.len(), BLOCK_SIZE - 1 + 10);
-        assert!(content.starts_with(&"A".repeat(BLOCK_SIZE - 1)));
-        assert!(content.ends_with(&"B".repeat(10)));
+        assert!(content.starts_with(&first));
+        assert!(content.ends_with(&second));
         assert_eq!(used_blocks, 2);
     }
 
@@ -1333,7 +1348,7 @@ mod tests {
 
         assert_eq!(written, 0);
         assert_eq!(before.size(), after.size());
-        assert_eq!(fs.read_file("/noop.txt").unwrap(), "abc");
+        assert_eq!(fs.read_file("/noop.txt").unwrap(), b"abc");
     }
 
     #[test]
@@ -1349,8 +1364,7 @@ mod tests {
 
         assert_eq!(written, MAX_FILE_SIZE);
         assert_eq!(overflow.err(), Some(Error::FileTooLarge));
-        assert_eq!(read_back.len(), MAX_FILE_SIZE);
-        assert!(read_back.as_bytes().iter().all(|b| *b == b'Z'));
+        assert_eq!(read_back, content);
     }
 
     #[test]
@@ -1635,7 +1649,7 @@ mod tests {
         let note = find_entry_inode(&mut fs, dir, "notes.txt").expect("notes missing");
 
         assert_eq!(note.inner(), file.inner());
-        assert_eq!(fs.read_file("/dir/notes.txt").unwrap(), "persisted");
+        assert_eq!(fs.read_file("/dir/notes.txt").unwrap(), b"persisted");
     }
 
     #[test]
@@ -1684,7 +1698,7 @@ mod tests {
 
         for _ in 0..3 {
             fs = remount(fs);
-            assert_eq!(fs.read_file("/loop.txt").unwrap(), "stable");
+            assert_eq!(fs.read_file("/loop.txt").unwrap(), b"stable");
             fs.flush();
         }
     }
@@ -1699,11 +1713,11 @@ mod tests {
 
         let mut fs = remount(fs);
         fs.write_to_file("/append-remount.txt", b"def").unwrap();
-        assert_eq!(fs.read_file("/append-remount.txt").unwrap(), "abcdef");
+        assert_eq!(fs.read_file("/append-remount.txt").unwrap(), b"abcdef");
         fs.flush();
 
         let mut fs = remount(fs);
-        assert_eq!(fs.read_file("/append-remount.txt").unwrap(), "abcdef");
+        assert_eq!(fs.read_file("/append-remount.txt").unwrap(), b"abcdef");
     }
 
     #[test]

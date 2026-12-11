@@ -3,6 +3,7 @@ use crate::println::UartWriter;
 use crate::virtio2::LockedBlockDevice;
 use crate::{print, println, ramdisk};
 use alloc::string::String;
+use alloc::vec::Vec;
 use filesystem::{BlockDevice, Filesystem};
 
 pub use filesystem::{BLOCK_SIZE, BlockIndex, Error, INodeIndex};
@@ -169,7 +170,7 @@ impl LockedFilesystem {
         self.get().write_to_file(path, bytes)
     }
 
-    fn read_file(&mut self, path: &str) -> Result<String, Error> {
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, Error> {
         self.get().read_file(path)
     }
 
@@ -218,7 +219,7 @@ pub mod api {
         (*FS.lock()).write_to_file(path, text.as_bytes())
     }
 
-    pub fn read_file(path: &str) -> Result<String, Error> {
+    pub fn read_file(path: &str) -> Result<Vec<u8>, Error> {
         (*FS.lock()).read_file(path)
     }
 
