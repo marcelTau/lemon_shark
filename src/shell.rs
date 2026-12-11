@@ -342,7 +342,10 @@ impl ShellCommand {
                 crate::filesystem::api::dump();
             }
             ShellCommand::Cat { path } => match crate::filesystem::api::read_file(path) {
-                Ok(output) => println!("{output}"),
+                Ok(bytes) => match str::from_utf8(&bytes) {
+                    Ok(text) => println!("{text}"),
+                    Err(_) => println!("cat: {path} contains invalid UTF-8"),
+                },
                 Err(e) => println!("cat failed: {e:?}"),
             },
             ShellCommand::Uptime => {

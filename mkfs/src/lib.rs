@@ -508,7 +508,8 @@ mod tests {
         fs::create_dir(source.join("empty")).unwrap();
         fs::create_dir(source.join("nested")).unwrap();
         fs::write(source.join(".hidden"), b"secret").unwrap();
-        fs::write(source.join("binary.dat"), [0, 159, 146, 150]).unwrap();
+        let binary_contents = [0, 159, 146, 150];
+        fs::write(source.join("binary.dat"), binary_contents).unwrap();
         let long_contents = "lemon".repeat(140);
         fs::write(source.join("nested/note.txt"), &long_contents).unwrap();
 
@@ -525,10 +526,14 @@ mod tests {
         assert!(summary.skipped.is_empty());
 
         let mut filesystem = Filesystem::new(FileBlockDevice::open(&output).unwrap()).unwrap();
-        assert_eq!(filesystem.read_file("/.hidden").unwrap(), "secret");
+        assert_eq!(filesystem.read_file("/.hidden").unwrap(), b"secret");
         assert_eq!(
             filesystem.read_file("/nested/note.txt").unwrap(),
-            long_contents
+            long_contents.as_bytes()
+        );
+        assert_eq!(
+            filesystem.read_file("/binary.dat").unwrap(),
+            binary_contents
         );
         let mut listing = String::new();
         filesystem.dump_dir("/empty", &mut listing).unwrap();
@@ -567,7 +572,7 @@ mod tests {
         assert_eq!(summary.files, 1);
         assert_eq!(summary.skipped.len(), 1);
         let mut filesystem = Filesystem::new(FileBlockDevice::open(&output).unwrap()).unwrap();
-        assert_eq!(filesystem.read_file("/real.txt").unwrap(), "real");
+        assert_eq!(filesystem.read_file("/real.txt").unwrap(), b"real");
         assert!(filesystem.read_file("/link.txt").is_err());
     }
 
