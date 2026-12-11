@@ -119,6 +119,28 @@ use crate::{page_frame_allocator, page_table};
 
 const MAX_TASKS: usize = 20;
 
+/// Number of pages allocated as the stack for each task including a guard page to detect stack
+/// overflows.
+const TASK_STACK_PAGES: usize = 4;
+
+#[derive(Debug)]
+enum SchedulerError {
+    /// Max number of tasks is reached.
+    TaskLimit,
+
+    /// `next()` was called but there is nothing to run. Can't deal with this at the moment.
+    NoRunnableTask,
+
+    /// Could not allocate the stack for a new task.
+    FailedAllocateStack,
+}
+
+struct ScheduledTaskInfo {
+    pid: Pid,
+    initial_sp: usize,
+    guard_page: usize,
+}
+
 /// This is supposed to be a simple scheduler running a couple of tasks in the kernel address
 /// space. There is no userspace yet and we're not running executables etc, just different rust
 /// functions.
@@ -141,27 +163,8 @@ struct Scheduler {
     /// The [`Pid`] to be removed in the next `.next()` call.
     to_be_removed: Option<Pid>,
 
-    proc_history: alloc::vec::Vec<DeadProcessInfo>,
+    proc_history: Vec<DeadProcessInfo>,
 }
-
-#[derive(Debug)]
-enum SchedulerError {
-    /// Max number of tasks is reached.
-    TaskLimit,
-
-    /// Scheduler was not able to allocate a page.
-    OutOfMemory,
-
-    /// `next()` was called but there is nothing to run. Can't deal with this at the moment.
-    NoRunnableTask,
-
-    /// Could not allocate the stack for a new task.
-    FailedAllocateStack,
-}
-
-/// Number of pages allocated as the stack for each task including a guard page to detect stack
-/// overflows.
-const TASK_STACK_PAGES: usize = 4;
 
 impl Scheduler {
     /// Initializes the Scheduler with `MAX_TASKS` empty slots.
@@ -174,7 +177,12 @@ impl Scheduler {
         }
     }
 
-    fn schedule(&mut self, task: fn(), name: &'static str) -> Result<(), SchedulerError> {
+    fn schedule(
+        &mut self,
+        task: fn(),
+        name: &'static str,
+    ) -> Result<ScheduledTaskInfo, SchedulerError> {
+        // Find unused `pid` by walking the hardcoded list of pids
         let pid = self
             .tasks
             .iter()
@@ -246,7 +254,11 @@ impl Scheduler {
             self.current = Some(pid);
         }
 
-        Ok(())
+        Ok(ScheduledTaskInfo {
+            pid,
+            initial_sp: phys_sp,
+            guard_page,
+        })
     }
 
     fn maybe_cleanup_exited_task(&mut self) {
@@ -353,12 +365,24 @@ static SCHEDULER: spin::Mutex<Scheduler> = spin::Mutex::new(Scheduler::new());
 /// Need to disable interrupts as this function is currently called from normal code which holds a
 /// lock and the interrupt triggered `next` would deadlock then.
 pub fn schedule(task: fn(), name: &'static str) {
-    interrupts::without_interrupts(|| {
+    let result = interrupts::without_interrupts(|| {
         let mut sched = SCHEDULER.lock();
-        if let Err(e) = sched.schedule(task, name) {
-            log::error!("{e:?}");
-        }
+        sched.schedule(task, name)
     });
+
+    match result {
+        Ok(info) => {
+            log::info!(
+                "Scheduled task '{name}' (pid: {}): initial sp={:#x}, guard page={:#x}",
+                info.pid.as_usize(),
+                info.initial_sp,
+                info.guard_page
+            );
+        }
+        Err(e) => {
+            log::error!("Could not schedule task '{name}': {e:?}");
+        }
+    }
 }
 
 /// This is only called from an interrupt context. Therefore we don't need to disable interrupts

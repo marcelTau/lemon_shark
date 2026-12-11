@@ -47,42 +47,6 @@ impl VirtAddr {
     }
 }
 
-/// A `PageTableEntry` always has the following format.
-///
-/// ```text
-/// 63           54 53        28 27        19 18        10 9     8 7 6 5 4 3 2 1 0
-/// +---------------+------------+------------+------------+-----+-+-+-+-+-+-+-+-+
-/// |    Reserved   | PPN[2]     | PPN[1]     | PPN[0]     | RSW |D|A|G|U|X|W|R|V|
-/// +---------------+------------+------------+------------+-----+-+-+-+-+-+-+-+-+
-/// ```
-///
-/// | Bit | Name     | Meaning |
-/// |-----|----------|---------|
-/// | 0   | Valid    | Must be set or the MMU ignores the entry. |
-/// | 1   | Read     | Page is readable. |
-/// | 2   | Write    | Page is writable. |
-/// | 3   | Execute  | Page is executable. |
-/// | 4   | User     | Page is accessible from U-mode (userspace). |
-/// | 5   | Global   | Mapping exists in all address spaces (useful for kernel pages). |
-/// | 6   | Accessed | Hardware sets this when the page is read or written. |
-/// | 7   | Dirty    | Hardware sets this when the page is written. |
-///
-/// Non-leaf nodes have all permissions 0 - leaf nodes must have at least one non-zero of (R/W/X)
-///
-/// The fact that pages are always 4k aligned, allows us to use the lower bits for something else.
-/// In the case of the PTE, the lower 10 bits are used for flags. Because we know that the page is
-/// 4k aligned, we can just `<< 12` the address and get the correct address without wasting space.
-///
-/// The PPN take up 44 bits here, plus the lower 12 that we know are 0, this gives us 2^56 bytes
-/// address space.
-///
-/// # References
-///
-/// [RISC-V Privileged Architecture, Section 4.4 — Sv39][riscv-privileged-sv39]
-///
-/// [riscv-privileged-sv39]: https://www.scs.stanford.edu/~zyedidia/docs/riscv/riscv-privileged.pdf
-pub struct PageTableEntry(usize);
-
 /// Bit masks for the low-order flag fields of an Sv39 page-table entry.
 ///
 /// Combine these flags when constructing a leaf [`PageTableEntry`]. A valid
@@ -135,6 +99,42 @@ pub mod pte_flags {
     /// Hardware sets this flag when a store modifies the page.
     pub const DIRTY: usize = 1 << 7;
 }
+
+/// A `PageTableEntry` always has the following format.
+///
+/// ```text
+/// 63           54 53        28 27        19 18        10 9     8 7 6 5 4 3 2 1 0
+/// +---------------+------------+------------+------------+-----+-+-+-+-+-+-+-+-+
+/// |    Reserved   | PPN[2]     | PPN[1]     | PPN[0]     | RSW |D|A|G|U|X|W|R|V|
+/// +---------------+------------+------------+------------+-----+-+-+-+-+-+-+-+-+
+/// ```
+///
+/// | Bit | Name     | Meaning |
+/// |-----|----------|---------|
+/// | 0   | Valid    | Must be set or the MMU ignores the entry. |
+/// | 1   | Read     | Page is readable. |
+/// | 2   | Write    | Page is writable. |
+/// | 3   | Execute  | Page is executable. |
+/// | 4   | User     | Page is accessible from U-mode (userspace). |
+/// | 5   | Global   | Mapping exists in all address spaces (useful for kernel pages). |
+/// | 6   | Accessed | Hardware sets this when the page is read or written. |
+/// | 7   | Dirty    | Hardware sets this when the page is written. |
+///
+/// Non-leaf nodes have all permissions 0 - leaf nodes must have at least one non-zero of (R/W/X)
+///
+/// The fact that pages are always 4k aligned, allows us to use the lower bits for something else.
+/// In the case of the PTE, the lower 10 bits are used for flags. Because we know that the page is
+/// 4k aligned, we can just `<< 12` the address and get the correct address without wasting space.
+///
+/// The PPN take up 44 bits here, plus the lower 12 that we know are 0, this gives us 2^56 bytes
+/// address space.
+///
+/// # References
+///
+/// [RISC-V Privileged Architecture, Section 4.4 — Sv39][riscv-privileged-sv39]
+///
+/// [riscv-privileged-sv39]: https://www.scs.stanford.edu/~zyedidia/docs/riscv/riscv-privileged.pdf
+pub struct PageTableEntry(usize);
 
 impl PageTableEntry {
     pub fn new_leaf(addr: PhysAddr, flags: usize) -> Self {
