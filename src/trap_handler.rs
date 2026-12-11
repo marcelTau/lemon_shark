@@ -15,14 +15,15 @@ use crate::timer;
 /// Saved state of a process at the point it was interrupted.
 ///
 /// Layout is fixed (`#[repr(C)]`) because the trap entry assembly addresses
-/// fields by hardcoded byte offsets. `kernel_sp` must remain at offset 0 —
+/// fields by hardcoded byte offsets. `trap_stack_top` must remain at offset 0 —
 /// it is loaded first to switch to the kernel trap stack before any Rust code runs.
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct TrapFrame {
-    pub kernel_sp: usize,  // offset 0   — loaded first to switch stacks
+    /// Top of the shared stack used on trap entry.
+    pub trap_stack_top: usize,
     pub ra: usize,         // offset 8
-    pub sp: usize,         // offset 16
+    pub sp: usize,         // offset 16 — task stack pointer restored on return
     pub gp: usize,         // offset 24
     pub tp: usize,         // offset 32
     pub t0: usize,         // offset 40
@@ -64,7 +65,7 @@ const _: () = {
     assert!(core::mem::align_of::<TrapFrame>() == 8);
     assert!(core::mem::size_of::<TrapFrame>() == 280);
 
-    assert!(core::mem::offset_of!(TrapFrame, kernel_sp) == 0);
+    assert!(core::mem::offset_of!(TrapFrame, trap_stack_top) == 0);
     assert!(core::mem::offset_of!(TrapFrame, ra) == 8);
     assert!(core::mem::offset_of!(TrapFrame, sp) == 16);
     assert!(core::mem::offset_of!(TrapFrame, gp) == 24);
@@ -104,7 +105,7 @@ const _: () = {
 impl TrapFrame {
     pub const fn zero() -> Self {
         Self {
-            kernel_sp: 0,
+            trap_stack_top: 0,
             ra: 0,
             sp: 0,
             gp: 0,
@@ -144,7 +145,7 @@ impl TrapFrame {
 }
 
 /// `TrapFrame` for the initial kernel context (before any processes exist).
-/// `kernel_sp` is filled in by `init()`.
+/// `trap_stack_top` is filled in by `init()`.
 static mut INITIAL_TRAP_FRAME: TrapFrame = TrapFrame::zero();
 
 /// Naked wrapper around the `trap handler` to save all registers into the
@@ -152,7 +153,7 @@ static mut INITIAL_TRAP_FRAME: TrapFrame = TrapFrame::zero();
 ///
 /// `sscratch` points to the current process's `TrapFrame`. We swap it with
 /// `a0` to get the frame pointer, save all 31 GP registers plus `sepc` and
-/// `sstatus` into it, then load `kernel_sp` from the frame (offset 0) to switch
+/// `sstatus` into it, then load `trap_stack_top` from the frame (offset 0) to switch
 /// stacks before calling the Rust handler.
 ///
 /// On exit, `sscratch` is read again — the scheduler may have updated it to
@@ -349,12 +350,12 @@ fn fatal_unhandled_trap(scause: &Scause, frame: &TrapFrame, stval: usize) -> ! {
 }
 
 /// Sets up the initial `TrapFrame` for the kernel context and points
-/// `sscratch` at it. `kernel_sp` is set to `_trap_stack_top` — the same
+/// `sscratch` at it. `trap_stack_top` is set to `_trap_stack_top` — the same
 /// known-good stack used before, now stored in the frame instead of directly
 /// in `sscratch`.
 fn setup_trap_frame(layout: KernelLayout) {
     unsafe {
-        INITIAL_TRAP_FRAME.kernel_sp = layout.trap_stack_top;
+        INITIAL_TRAP_FRAME.trap_stack_top = layout.trap_stack_top;
         let frame_addr = &raw const INITIAL_TRAP_FRAME as usize;
         asm!("csrw sscratch, {}", in(reg) frame_addr);
     }

@@ -19,6 +19,24 @@ pub fn unmap_identity_mapped_page(phys: PhysAddr) -> Result<(), virtual_memory::
     Ok(())
 }
 
+/// Restore the writable identity mapping of an unmapped stack guard.
+///
+/// # Safety
+/// The caller must own the frame and have exclusive access to the kernel page table.
+pub(crate) unsafe fn restore_guard_page(phys: PhysAddr) -> Result<(), virtual_memory::Error> {
+    // Unmapping a guard removes only its leaf entry. Restoring it needs no new frames.
+    unsafe {
+        (*&raw mut KERNEL_PAGE_TABLE).map(
+            VirtAddr(phys),
+            phys,
+            pte_flags::READ | pte_flags::WRITE,
+            || None,
+        )?;
+    }
+    riscv::asm::flush_tlb();
+    Ok(())
+}
+
 /// This initializes the kernel page table, identity mapping all kernel pages and pages used for
 /// MMIO. We also identity-map all allocator-managed RAM pages so that the kernel can reach them.
 ///

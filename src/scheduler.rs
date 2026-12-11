@@ -48,12 +48,12 @@
 //!     task. Stopping the old task is the next point in this list.
 //!
 //!     Each [`Task`] stores it's own [`TrapFrame`] which contains all the registers and states
-//!     that this [`Task`] was in when it was interrupted. The `kernel_sp` field points to the
+//!     that this [`Task`] was in when it was interrupted. The `trap_stack_top` field points to the
 //!     `TrapStack`, i.e the stack that we use to handle traps.
 //!
 //!     Since we're still in the kernel address space, we can just use the same `TrapStack` to
 //!     handle traps for all the processes, hence we can put the same address in all the
-//!     `.kernel_sp` fields for all the [`Task`]s in the current implmentation.
+//!     `.trap_stack_top` fields for all the [`Task`]s in the current implmentation.
 //!
 //!     There is an issue in the current implementation which causes nested traps to overwrite
 //!     the state of the previous trap handling which should crash the system. This is fine for
@@ -133,12 +133,54 @@ enum SchedulerError {
 
     /// Could not allocate the stack for a new task.
     FailedAllocateStack,
+
+    /// The allocated stack's lowest page was already unmapped.
+    GuardPageNotMapped,
+
+    /// The stack frames must stay allocated because their page table is missing.
+    MissingStackPageTable,
 }
 
 struct ScheduledTaskInfo {
     pid: Pid,
     initial_sp: usize,
     guard_page: usize,
+}
+
+pub struct TaskStack {
+    pub top: usize,
+    pub guard_page: usize,
+    pub pages: usize,
+}
+
+impl TaskStack {
+    fn allocate() -> Result<Self, SchedulerError> {
+        // Allocate the stack for the new task
+        let phys_sp = page_frame_allocator::alloc_contiguous(TASK_STACK_PAGES)
+            .ok_or(SchedulerError::FailedAllocateStack)?;
+
+        let guard_page = phys_sp;
+
+        // The stack grows downwards so put the stack pointer at the top of the stack. It's a
+        // physical address which is fine in this case, as we're in the kernel address space and all
+        // available pages are idendity mapped.
+        let phys_sp = phys_sp + TASK_STACK_PAGES * PAGE_SIZE;
+
+        Ok(Self {
+            top: phys_sp,
+            guard_page,
+            pages: TASK_STACK_PAGES,
+        })
+    }
+}
+
+fn release_task_stack(task_stack: TaskStack) -> Result<(), SchedulerError> {
+    // The frame allocator hands out identity-mapped RAM. Restore the guard
+    // before making any part of this stack available for reuse.
+    unsafe { page_table::restore_guard_page(task_stack.guard_page) }
+        .map_err(|_| SchedulerError::MissingStackPageTable)?;
+    page_frame_allocator::free_contiguous(task_stack.guard_page, task_stack.pages);
+    Ok(())
 }
 
 /// This is supposed to be a simple scheduler running a couple of tasks in the kernel address
@@ -181,6 +223,7 @@ impl Scheduler {
         &mut self,
         task: fn(),
         name: &'static str,
+        trap_stack_top: usize,
     ) -> Result<ScheduledTaskInfo, SchedulerError> {
         // Find unused `pid` by walking the hardcoded list of pids
         let pid = self
@@ -190,54 +233,29 @@ impl Scheduler {
             .map(Pid::from_usize)
             .ok_or(SchedulerError::TaskLimit)?;
 
-        let exitable_task = ExitableTask::new(task);
+        let task_stack = TaskStack::allocate()?;
 
-        // Allocate the stack for the new task
-        let phys_sp = page_frame_allocator::alloc_contiguous(TASK_STACK_PAGES)
-            .ok_or(SchedulerError::FailedAllocateStack)?;
-
-        // Physical address of the guard page. The lowest page in the range
-        let guard_page = phys_sp;
-
-        // The stack grows downwards so put the stack pointer at the top of the stack. It's a
-        // physical address which is fine in this case, as we're in the kernel address space and all
-        // available pages are idendity mapped.
-        let phys_sp = phys_sp + TASK_STACK_PAGES * PAGE_SIZE;
-
-        if let Err(e) = page_table::unmap_identity_mapped_page(guard_page) {
-            log::error!("Could not unmap guard page {e:?}");
+        if page_table::unmap_identity_mapped_page(task_stack.guard_page).is_err() {
+            release_task_stack(task_stack)?;
+            return Err(SchedulerError::GuardPageNotMapped);
         }
 
         // documented at top of file
         let sstatus = (sstatus::SPIE | sstatus::SPP) & !sstatus::SIE;
 
-        // TODO(mt): rename `kernel_sp` to `trap_stack_top` in `TrapFrame`.
-
-        // The `kernel_sp` is currently the same for all tasks. Just read it from the current
-        // TrapFrame.
-        let kernel_sp = {
-            // Get a pointer to the current `TrapFrame`.
-            let sscratch = riscv::asm::sscratch();
-
-            // The first field of `TrapFrame` is the `kernel_sp`. This means we actually don't need
-            // to cast to a `TrapFrame` here and access the `.kernel_sp` field as this would also
-            // work if we'd just return a usize read at `*sscratch`.
-            unsafe { (*(sscratch as *const TrapFrame)).kernel_sp }
-        };
-
         let sepc = ExitableTask::run_with_exit as *const () as usize;
 
-        let mut tf = TrapFrame::zero();
+        let mut frame = TrapFrame::zero();
 
-        tf.kernel_sp = kernel_sp;
-        tf.sstatus = sstatus;
-        tf.sepc = sepc;
-        tf.sp = phys_sp;
-        tf.guard_page = guard_page;
+        frame.trap_stack_top = trap_stack_top;
+        frame.sstatus = sstatus;
+        frame.sepc = sepc;
+        frame.sp = task_stack.top;
+        frame.guard_page = task_stack.guard_page;
 
         let process = Process {
-            task: exitable_task,
-            frame: tf,
+            task: ExitableTask::new(task, task_stack),
+            frame,
             pid,
             state: State::Runnable,
             name,
@@ -256,8 +274,8 @@ impl Scheduler {
 
         Ok(ScheduledTaskInfo {
             pid,
-            initial_sp: phys_sp,
-            guard_page,
+            initial_sp: process.task.stack_info.top,
+            guard_page: process.task.stack_info.guard_page,
         })
     }
 
@@ -272,8 +290,8 @@ impl Scheduler {
             // take the task out of the task list in the scheduler
             let task = core::mem::take(&mut self.tasks[to_be_removed.as_usize()]).unwrap();
 
-            // free it's allocated stack
-            page_frame_allocator::free_contiguous(task.frame.guard_page, TASK_STACK_PAGES);
+            release_task_stack(task.task.stack_info)
+                .expect("a task's guard page must retain its intermediate page tables");
         }
     }
 
@@ -307,6 +325,7 @@ impl Scheduler {
             .as_mut()
             .ok_or(SchedulerError::NoRunnableTask)?;
 
+        // TODO(mt): also change the page table here
         proc.frame = unsafe { *current_frame };
         proc.state = target_state.unwrap_or(State::Runnable);
 
@@ -366,8 +385,12 @@ static SCHEDULER: spin::Mutex<Scheduler> = spin::Mutex::new(Scheduler::new());
 /// lock and the interrupt triggered `next` would deadlock then.
 pub fn schedule(task: fn(), name: &'static str) {
     let result = interrupts::without_interrupts(|| {
+        // Trap setup installed a live frame in sscratch. Interrupts are masked,
+        // so it stays current while we read the top of the shared trap stack.
+        let trap_stack_top =
+            unsafe { (*riscv::asm::sscratch().as_trap_frame_ptr()).trap_stack_top };
         let mut sched = SCHEDULER.lock();
-        sched.schedule(task, name)
+        sched.schedule(task, name, trap_stack_top)
     });
 
     match result {
