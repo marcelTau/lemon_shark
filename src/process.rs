@@ -1,5 +1,5 @@
 extern crate alloc;
-use crate::{scheduler, trap_handler::TrapFrame};
+use crate::{scheduler::TaskStack, trap_handler::TrapFrame};
 
 /// The Process ID
 #[derive(Copy, Clone, Default, Debug, PartialEq, Eq)]
@@ -64,11 +64,12 @@ impl core::fmt::Debug for Process {
 /// inform the scheduler about the exiting state of the task.
 pub struct ExitableTask {
     task: fn(),
+    pub stack_info: TaskStack,
 }
 
 impl ExitableTask {
-    pub fn new(task: fn()) -> Self {
-        Self { task }
+    pub fn new(task: fn(), stack_info: TaskStack) -> Self {
+        Self { task, stack_info }
     }
 
     /// Note: [`extern "C"`] to fix the calling convention and be able to take a

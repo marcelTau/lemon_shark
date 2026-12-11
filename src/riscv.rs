@@ -176,6 +176,8 @@ impl Stvec {
 
 /// Contains common assembly-level operations for risc-v to avoid inline assembly.
 pub mod asm {
+    use crate::trap_handler::TrapFrame;
+
     use super::{Satp, Scause, Stvec};
 
     /// Reads the current scause value from the CSR.
@@ -206,15 +208,27 @@ pub mod asm {
         value
     }
 
+    pub struct Sscratch(usize);
+
+    impl Sscratch {
+        pub fn as_trap_frame_ptr(self) -> *const TrapFrame {
+            self.0 as *const TrapFrame
+        }
+
+        pub fn as_usize(self) -> usize {
+            self.0
+        }
+    }
+
     #[inline(always)]
-    pub fn sscratch() -> usize {
+    pub fn sscratch() -> Sscratch {
         let value: usize;
 
         unsafe {
             core::arch::asm!("csrr {}, sscratch", out(reg) value, options(nomem, nostack));
         }
 
-        value
+        Sscratch(value)
     }
 
     #[inline(always)]

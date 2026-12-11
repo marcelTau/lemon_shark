@@ -47,7 +47,7 @@ fn panic_handler(info: &PanicInfo) -> ! {
     }
 
     #[cfg(test)]
-    lemon_shark::exit_qemu(1);
+    exit_qemu(1);
 
     loop {}
 }
