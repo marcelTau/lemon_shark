@@ -7,6 +7,7 @@ use lemon_shark::{
     filesystem::{self, KernelBlockDevice},
     interrupts,
     kernel_layout::KernelLayout,
+    klog::console_writer,
     logo, page_frame_allocator, page_table, plic, println, riscv, scheduler, shell, timer,
     trap_handler, uart, virtio2,
 };
@@ -25,36 +26,6 @@ global_asm!(
     "   call _start",
 );
 
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-use core::sync::atomic::AtomicUsize;
-use core::sync::atomic::Ordering;
-
-fn proc1() {
-    let mut val = 0;
-    loop {
-        let res = COUNTER.compare_exchange(val, val + 1, Ordering::SeqCst, Ordering::SeqCst);
-
-        if let Ok(x) = res {
-            log::info!("proc1: {x}");
-            val += 2;
-        }
-    }
-}
-
-fn proc2() {
-    let mut val = 1;
-
-    loop {
-        let res = COUNTER.compare_exchange(val, val + 1, Ordering::SeqCst, Ordering::SeqCst);
-
-        if let Ok(x) = res {
-            log::info!("proc2: {x}");
-            val += 2;
-        }
-    }
-}
-
 /// TODO(mt): does it make sense to store the initial stack with each task in the scheduler?
 fn stack_overflow() {
     unsafe { exhaust_stack() }
@@ -71,14 +42,14 @@ const KERNEL_MAPPING_OFFSET: usize = 2 ^ 38;
 #[unsafe(no_mangle)]
 extern "C" fn _start(_: usize, device_table_addr: usize) -> ! {
     let kernel_layout = unsafe { KernelLayout::from_labels() };
-    let on_console_ready = lemon_shark::klog::init_with_writer(crate::virtio2::console_write);
+    lemon_shark::klog::init();
 
     unsafe { ALLOCATOR.init(kernel_layout) };
     log::warn!("========== Kernel started ==========");
     log::info!("{kernel_layout:#x?}");
 
     device_tree::init(device_table_addr).expect("failed to initialize device tree");
-    virtio2::init_console(on_console_ready);
+    virtio2::init_console();
 
     riscv::asm::sie::probe();
 
@@ -108,8 +79,7 @@ extern "C" fn _start(_: usize, device_table_addr: usize) -> ! {
 
     interrupts::without_interrupts(|| {
         timer::new_time(Duration::from_millis(1));
-        scheduler::schedule(proc1, "proc1");
-        scheduler::schedule(proc2, "proc2");
+        scheduler::schedule(console_writer, "console writer");
         scheduler::schedule(shell::shell, "shell");
         scheduler::schedule(stack_overflow, "stack_overflow");
         scheduler::init();

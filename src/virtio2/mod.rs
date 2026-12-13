@@ -7,12 +7,13 @@ mod block;
 mod console;
 
 pub use block::{LockedBlockDevice, make_device};
-pub use console::{console_write, init_console};
+pub use console::init_console;
+pub(crate) use console::take_console;
 
 // TODO(mt): we have virtual memory now. What do we need to change here.
 /// Simple allocator for the device. This is very simple as we're not having
 /// virtual memory yet so most functions don't do much.
-struct DeviceAllocator;
+pub(crate) struct DeviceAllocator;
 
 unsafe impl Hal for DeviceAllocator {
     fn dma_alloc(pages: usize, _direction: BufferDirection) -> (PhysAddr, NonNull<u8>) {
