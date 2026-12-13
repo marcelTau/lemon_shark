@@ -8,13 +8,21 @@ use virtio_drivers::transport::mmio::{MmioError, MmioTransport, VirtIOHeader};
 
 type IOConsole = VirtIOConsole<DeviceAllocator, MmioTransport<'static>>;
 
-static CONSOLE: Once<Mutex<IOConsole>> = Once::new();
+static CONSOLE: Once<Mutex<Option<IOConsole>>> = Once::new();
+
+pub(crate) fn take_console() -> IOConsole {
+    CONSOLE
+        .get()
+        .expect("Console not initialized")
+        .lock()
+        .take()
+        .expect("Console already taken")
+}
 
 /// Initialise the VirtIO console device exposed by the device tree.
 /// Must be called after the allocator is initialised.
-pub fn init_console(on_ready: impl FnOnce()) {
-    CONSOLE.call_once(|| Mutex::new(init_console_once()));
-    on_ready();
+pub fn init_console() {
+    CONSOLE.call_once(|| Mutex::new(Some(init_console_once())));
 }
 
 fn init_console_once() -> IOConsole {
@@ -55,14 +63,4 @@ fn init_console_once() -> IOConsole {
     }
 
     panic!("Could not find console");
-}
-
-/// Write bytes to the VirtIO console log channel.
-/// Returns false if the console is not yet initialised.
-pub fn console_write(bytes: &[u8]) -> bool {
-    let Some(console) = CONSOLE.get() else {
-        return false;
-    };
-    let _ = console.lock().send_bytes(bytes);
-    true
 }

@@ -40,10 +40,8 @@ fn panic_handler(info: &PanicInfo) -> ! {
     let msg = info.message();
     if let Some(loc) = info.location() {
         println!("[PANIC] oh shit ... {msg} in {}:{}", loc.file(), loc.line());
-        log::error!("oh shit ... {msg} in {}:{}", loc.file(), loc.line());
     } else {
         println!("[PANIC] oh shit ... {msg}");
-        log::error!("oh shit ... {msg}");
     }
 
     #[cfg(test)]
@@ -107,4 +105,20 @@ pub fn exit_qemu(exit_code: u32) {
             in("a1") reason,
         );
     }
+}
+
+#[cfg(test)]
+core::arch::global_asm!(
+    ".section .text.boot",
+    ".global _boot",
+    "_boot:",
+    "   la sp, _stack_top",
+    "   call _start",
+);
+
+#[cfg(test)]
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    test_main();
+    riscv::asm::halt()
 }
